@@ -1,5 +1,5 @@
 from collections import deque, defaultdict
-from typing import Dict, List, Set, Tuple
+from typing import Dict, List, Set
 from src.models import CodeNode
 
 
@@ -19,17 +19,23 @@ class DependencyGraph:
         self.in_degree.setdefault(node.file_path, 0)
 
     def build_edges(self):
-        """Resolve imports across project files and build directed dependency edges."""
+        """Resolve imports across Python, C++, and JS/TS files to build directed edges."""
         module_to_file = {n.module_name: n.file_path for n in self.nodes.values()}
         filename_to_file = {n.file_path.split("/")[-1]: n.file_path for n in self.nodes.values()}
 
         for consumer_path, node in self.nodes.items():
             for imp in node.imports:
-                provider_path = None
-                if imp in module_to_file:
-                    provider_path = module_to_file[imp]
-                elif imp in filename_to_file:
-                    provider_path = filename_to_file[imp]
+                clean_imp = (
+                    imp.rsplit(".", 1)
+                    if imp.endswith((".js", ".jsx", ".ts", ".tsx"))
+                    else imp
+                )
+                provider_path = (
+                    module_to_file.get(imp)
+                    or module_to_file.get(clean_imp)
+                    or module_to_file.get(f"{clean_imp}/index")
+                    or filename_to_file.get(imp)
+                )
 
                 if provider_path and provider_path != consumer_path:
                     if consumer_path not in self.adj[provider_path]:

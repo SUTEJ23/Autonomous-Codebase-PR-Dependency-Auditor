@@ -17,7 +17,19 @@ class AuditState(TypedDict):
 
 
 def _get_llm():
-    return ChatGoogleGenerativeAI(model="gemini-2.5-flash", temperature=0.1)
+    primary = ChatGoogleGenerativeAI(
+        model="gemini-3.8-flash",
+        temperature=0.1,
+        max_retries=3,
+    )
+    fallback = ChatGoogleGenerativeAI(
+        model="gemini-3.8-flash-lite",
+        temperature=0.1,
+        max_retries=2,
+    )
+    return primary.with_fallbacks([fallback])
+
+
 
 
 def analyze_change_node(state: AuditState) -> dict:

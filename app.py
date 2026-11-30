@@ -3,24 +3,26 @@ import networkx as nx
 import matplotlib.pyplot as plt
 from src.repo_scanner import build_project_graph
 from src.ai_auditor import run_ai_audit
-from dotenv import load_dotenv
-load_dotenv()
 
 st.set_page_config(page_title="Autonomous Codebase & PR Auditor", page_icon="🛡️", layout="wide")
 
 st.title("🛡️ Autonomous Codebase & PR Dependency Auditor")
-st.caption("Hybrid Engine: OOPs AST Parsers + DSA Graph Traversal (BFS/DFS/TopoSort) + LangGraph GenAI")
+st.caption("Hybrid Engine: OOPs Multi-Language Parsers + DSA Graph Traversal (BFS/DFS/TopoSort) + LangGraph GenAI")
 
 # Sidebar: Repository Input
 with st.sidebar:
     st.header("1. Repository Setup")
-    repo_path = st.text_input("Local Repository Path", value=".")
+    repo_path = st.text_input(
+        "Local Path or Public GitHub Repo URL",
+        value=".",
+        placeholder="e.g. . or https://github.com",
+    )
     scan_btn = st.button("Scan & Build Dependency Graph", type="primary", use_container_width=True)
 
 if scan_btn or "graph" in st.session_state:
     if scan_btn:
         try:
-            with st.spinner("Parsing AST & building Dependency Graph..."):
+            with st.spinner("Cloning/Parsing repository & building Dependency Graph..."):
                 st.session_state["graph"] = build_project_graph(repo_path)
         except Exception as e:
             st.error(f"Error scanning repo: {e}")
@@ -30,7 +32,7 @@ if scan_btn or "graph" in st.session_state:
     all_files = sorted(graph.nodes.keys())
 
     if not all_files:
-        st.warning("Is directory mein koi `.py` ya `.cpp` files nahi mili.")
+        st.warning("No supported source files (.py, .js, .jsx, .ts, .tsx, .cpp, .h) found in this repository.")
         st.stop()
 
     # Metrics Row
@@ -50,19 +52,19 @@ if scan_btn or "graph" in st.session_state:
     st.divider()
 
     # Left: Graph Visualization | Right: Impact & AI Audit
-    col_left, col_right = st.columns([1.1, 1.2])
+    col_left, col_right = st.columns([1.15, 1.15])
 
     with col_left:
         st.subheader("2. Select Modified File & Simulate Change")
-        selected_file = st.selectbox("Kaun si file modify hui hai?", all_files)
+        selected_file = st.selectbox("Which file was modified?", all_files)
 
         # DSA: BFS Blast Radius + Topological Sort
         raw_impacted = graph.get_blast_radius_bfs(selected_file)
         ordered_impacted = graph.topological_order(raw_impacted)
 
         st.info(
-            f"**BFS Blast Radius:** `{selected_file}` change hone se **{len(ordered_impacted)}** "
-            f"files impact hongi (baaki {len(all_files) - 1 - len(ordered_impacted)} files LLM ko nahi bheji jayengi)."
+            f"**BFS Blast Radius:** Modifying `{selected_file}` impacts **{len(ordered_impacted)}** "
+            f"downstream files ({len(all_files) - 1 - len(ordered_impacted)} unaffected files pruned from LLM context)."
         )
 
         if ordered_impacted:
@@ -70,45 +72,63 @@ if scan_btn or "graph" in st.session_state:
             for idx, f in enumerate(ordered_impacted, 1):
                 st.markdown(f"`{idx}.` `{f}`")
 
-        # Draw NetworkX Dependency Graph
+        # Clean NetworkX Subgraph Visualization
         st.subheader("Live Dependency Graph")
+        show_full_repo = st.checkbox("Show all unaffected files in repo", value=False)
+
         G = nx.DiGraph()
-        for f in all_files:
+        if show_full_repo:
+            visible_files = all_files
+        else:
+            direct_parents = [u for u, nbrs in graph.adj.items() if selected_file in nbrs]
+            visible_files = list(dict.fromkeys([selected_file] + ordered_impacted + direct_parents))
+
+        visible_set = set(visible_files)
+        for f in visible_files:
             G.add_node(f)
         for u, neighbors in graph.adj.items():
-            for v in neighbors:
-                G.add_edge(u, v)
+            if u in visible_set:
+                for v in neighbors:
+                    if v in visible_set:
+                        G.add_edge(u, v)
 
-        fig, ax = plt.subplots(figsize=(7, 5))
-        pos = nx.spring_layout(G, seed=42)
+        fig, ax = plt.subplots(figsize=(9, 6))
+        try:
+            pos = nx.kamada_kawai_layout(G) if len(G.nodes) > 2 else nx.spring_layout(G, k=1.8, seed=42)
+        except Exception:
+            pos = nx.spring_layout(G, k=1.8, seed=42)
+
         node_colors = []
+        labels = {}
         for node in G.nodes():
+            labels[node] = node.split("/")[-1]
             if node == selected_file:
-                node_colors.append("#FF4B4B")   # Red = Changed File
+                node_colors.append("#FF4B4B")   # Red = Modified File
             elif node in ordered_impacted:
                 node_colors.append("#FFA500")   # Orange = Impacted (Blast Radius)
             else:
-                node_colors.append("#4CAF50")   # Green = Safe / Unaffected
+                node_colors.append("#4CAF50")   # Green = Upstream / Safe
 
-        nx.draw(
-            G,
-            pos,
-            with_labels=True,
-            node_color=node_colors,
-            node_size=1400,
-            font_size=8,
-            font_weight="bold",
-            arrows=True,
-            ax=ax,
+        nx.draw_networkx_nodes(G, pos, node_color=node_colors, node_size=1600, alpha=0.95, ax=ax)
+        nx.draw_networkx_edges(
+            G, pos, arrows=True, arrowsize=20, edge_color="#555555",
+            connectionstyle="arc3,rad=0.08", width=1.5, ax=ax
         )
+        nx.draw_networkx_labels(
+            G, pos, labels=labels, font_size=9, font_weight="bold",
+            bbox=dict(boxstyle="round,pad=0.25", fc="white", ec="#CCCCCC", alpha=0.92),
+            ax=ax
+        )
+        ax.axis("off")
+        plt.tight_layout()
         st.pyplot(fig)
-        st.caption("🔴 Modified File  |  🟠 Impacted via BFS  |  🟢 Safe (Filtered Out)")
+        st.caption("🔴 Modified File  |  🟠 Impacted via BFS  |  🟢 Upstream / Safe")
 
     with col_right:
         st.subheader("3. Run LangGraph AI Impact Audit")
         change_desc = st.text_area(
             "Describe what you changed in this file:",
-            value="Changed function parameters or return structure; check if callers break.",
+            value="Changed function parameters or return structure; check if downstream callers break.",
             height=100,
         )
 
@@ -133,9 +153,9 @@ if scan_btn or "graph" in st.session_state:
                         for item in report.breaking_changes:
                             with st.expander(f"[{item.severity}] {item.affected_file}", expanded=True):
                                 st.write(f"**Reason:** {item.reason}")
-                                st.code(item.suggested_fix, language="python")
+                                st.code(item.suggested_fix)
                     else:
-                        st.success("✅ Koi breaking change detect nahi hua!")
+                        st.success("✅ No breaking changes detected!")
 
                     if report.security_warnings:
                         st.warning("🔒 Security Warnings:")

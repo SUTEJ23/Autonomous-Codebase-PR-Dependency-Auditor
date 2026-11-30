@@ -6,8 +6,8 @@ from pydantic import BaseModel, Field
 @dataclass
 class CodeNode:
     """Represents a single source file in the dependency graph."""
-    file_path: str          # Relative path e.g. 'src/auth.py'
-    module_name: str        # Module identifier e.g. 'src.auth'
+    file_path: str          # Relative path e.g. 'backend/models/User.js'
+    module_name: str        # Module identifier e.g. 'backend/models/User'
     functions: List[str] = field(default_factory=list)
     classes: List[str] = field(default_factory=list)
     imports: Set[str] = field(default_factory=set)

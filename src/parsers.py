@@ -71,6 +71,43 @@ class CppRegexParser(BaseLanguageParser):
         )
 
 
+class JSRegexParser(BaseLanguageParser):
+    """Concrete Strategy: Parses JavaScript/TypeScript/React files."""
+
+    def parse(self, file_path: Path, root_dir: Path) -> CodeNode:
+        rel_path = file_path.relative_to(root_dir).as_posix()
+        content = file_path.read_text(encoding="utf-8", errors="ignore")
+
+        es_imports = re.findall(r'import\s+.*?\s+from\s+[\'"]([^\'"]+)[\'"]', content)
+        side_imports = re.findall(r'import\s+[\'"]([^\'"]+)[\'"]', content)
+        cjs_imports = re.findall(r'require\(\s*[\'"]([^\'"]+)[\'"]\s*\)', content)
+
+        imports = set()
+        for imp in es_imports + side_imports + cjs_imports:
+            if imp.startswith("."):
+                resolved = (file_path.parent / imp).resolve()
+                try:
+                    rel_imp = resolved.relative_to(root_dir.resolve()).as_posix()
+                    imports.add(rel_imp)
+                except ValueError:
+                    imports.add(imp.split("/")[-1])
+
+        functions = re.findall(r'\bfunction\s+(\w+)\s*\(', content)
+        arrow_funcs = re.findall(r'\b(?:const|let|var)\s+(\w+)\s*=\s*(?:async\s*)?\([^)]*\)\s*=>', content)
+        classes = re.findall(r'\bclass\s+(\w+)', content)
+
+        module_no_ext = rel_path.rsplit(".", 1)[0]
+
+        return CodeNode(
+            file_path=rel_path,
+            module_name=module_no_ext,
+            functions=functions + arrow_funcs,
+            classes=classes,
+            imports=imports,
+            content=content,
+        )
+
+
 class ParserFactory:
     """Factory Pattern: Returns appropriate parser based on file extension."""
 
@@ -79,6 +116,10 @@ class ParserFactory:
         ".cpp": CppRegexParser(),
         ".cc": CppRegexParser(),
         ".h": CppRegexParser(),
+        ".js": JSRegexParser(),
+        ".jsx": JSRegexParser(),
+        ".ts": JSRegexParser(),
+        ".tsx": JSRegexParser(),
     }
 
     @classmethod
